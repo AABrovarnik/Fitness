@@ -1,77 +1,93 @@
 <%- include('partials/header', { title: 'Чат', user }) %>
-<h1>Чат с клубом</h1>
-<nav class="tabs">
-  <a href="/client">Обзор</a><a href="/client/profile">Профиль</a><a href="/client/bookings">Записи</a><a href="/client/history">История</a><a href="/client/memory">Память AI</a><a href="/client/chat">Чат</a>
+<h1>Чат клуба</h1>
+<nav class="tabs" aria-label="Разделы кабинета">
+  <a href="/client">Обзор</a><a href="/client/profile">Профиль</a><a href="/client/bookings">Записи и расписание</a><a href="/client/history">История</a><a href="/client/memory">Память AI</a><a href="/client/chat" aria-current="page">Чат</a>
 </nav>
-<div class="card">
-  <p><strong>Тема:</strong> <%= conversation.topic %> · <strong>Статус:</strong> <%= conversation.status %> · <strong>Режим:</strong> <%= conversation.mode %></p>
-
-  <% if (messages.length > 1) { %>
-    <section class="card latest-exchange">
-      <h3>Последний обмен</h3>
-      <% const lastUser = [...messages].reverse().find(m => m.author_role === 'client'); %>
-      <% const lastReply = [...messages].reverse().find(m => m.author_role === 'ai' || m.author_role === 'admin'); %>
-      <% if (lastUser) { %><p><strong>Вы:</strong> <%= lastUser.content %></p><% } %>
-      <% if (lastReply) { %><p><strong>Ответ:</strong> <%= lastReply.content %></p><% } %>
-    </section>
-  <% } %>
-
-  <div id="chatBox" class="chat-box" tabindex="0">
-    <% messages.forEach((m, idx) => { %>
-      <div class="msg <%= m.author_role %> <%= idx === messages.length - 1 ? 'latest' : '' %>">
-        <small><%= m.author_role %> · <%= formatDateTime(m.created_at) %></small>
-        <p><%= m.content %></p>
+<section class="chat-layout">
+  <aside class="card conversation-sidebar">
+    <div class="card-heading"><h2>Диалоги</h2>
+      <form method="post" action="/client/chat/new">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+        <button class="secondary" type="submit">Новый диалог</button>
+      </form>
+    </div>
+    <% if (conversations.length) { %>
+      <nav class="conversation-list" aria-label="Ваши диалоги">
+        <% conversations.forEach((item) => { %>
+          <a class="conversation-link <%= item.id === conversation.id ? 'selected' : '' %>" href="/client/chat?conversation=<%= encodeURIComponent(item.id) %>">
+            <strong><%= item.topic %></strong><span><%= item.mode === 'ai' ? 'AI-консультант' : item.mode === 'trainer' ? 'AI-тренер' : 'Администратор' %> · <%= formatDateTime(item.updated_at) %></span>
+          </a>
+        <% }) %>
+      </nav>
+    <% } else { %><p class="muted">Диалогов пока нет.</p><% } %>
+  </aside>
+  <section class="card chat-panel">
+    <div class="card-heading"><div><h2><%= conversation.topic %></h2><p class="muted">Статус: <%= conversation.status === 'waiting_admin' ? 'ожидает администратора' : conversation.status === 'closed' ? 'закрыт' : conversation.status === 'new' ? 'новый' : 'в работе' %></p></div></div>
+    <p class="ai-status" role="status"><strong>AI:</strong> <%= aiStatus %></p>
+    <p class="muted small">В журнале ответа показываются только категории контекста. Само содержимое памяти доступно в разделе <a href="/client/memory">«Память AI»</a>.</p>
+    <% const lastAssistant = [...messages].reverse().find((m) => (m.author_role === 'ai' || m.author_role === 'admin') && m.contextCategories?.length); %>
+    <% if (lastAssistant) { %>
+      <section class="context-panel" aria-label="Контекст последнего ответа">
+        <strong>Категории в последнем ответе</strong>
+        <div class="badge-row"><% lastAssistant.contextCategories.forEach((category) => { %><span class="badge"><%= category %></span><% }) %></div>
+      </section>
+    <% } %>
+    <div id="chatBox" class="chat-box" aria-label="Сообщения диалога" tabindex="0">
+      <% messages.forEach((m, idx) => { %>
+        <article class="msg <%= m.author_role %> <%= idx === messages.length - 1 ? 'latest' : '' %>">
+          <small><%= m.author_role === 'client' ? 'Вы' : m.author_role === 'ai' ? 'AI' : 'Администратор' %> · <%= formatDateTime(m.created_at) %></small>
+          <p><%= m.content %></p>
+        </article>
+      <% }) %>
+    </div>
+    <div class="suggestions">
+      <h3>Можно спросить</h3>
+      <div class="row wrap">
+        <button type="button" class="secondary suggestion" data-question="Какие занятия доступны на этой неделе?">Занятия на неделе</button>
+        <button type="button" class="secondary suggestion" data-question="Как записаться на тренировку?">Как записаться</button>
+        <button type="button" class="secondary suggestion" data-question="Какие есть тарифы клуба?">Тарифы клуба</button>
       </div>
-    <% }) %>
-  </div>
-  <form id="chatForm" class="stack">
-    <label for="chatMode">Режим чата</label>
-    <select id="chatMode" name="mode" aria-label="Режим чата">
-      <option value="ai" <%= preferredMode === 'ai' ? 'selected' : '' %>>AI-консультант</option>
-      <option value="trainer" <%= preferredMode === 'trainer' ? 'selected' : '' %>>AI-тренер</option>
-      <option value="human" <%= preferredMode === 'human' ? 'selected' : '' %>>Позвать администратора</option>
-    </select>
-    <label for="chatInput">Ваш вопрос</label>
-    <textarea id="chatInput" name="content" rows="3" placeholder="Ваш вопрос" required></textarea>
-    <button id="chatSubmit" type="submit">Отправить</button>
-  </form>
-  <p id="chatResult" class="muted" aria-live="polite"></p>
-</div>
+      <p class="muted small">Кнопка только подставит вопрос в поле. Отправка произойдёт после нажатия «Отправить».</p>
+    </div>
+    <form id="chatForm" class="stack">
+      <label for="chatMode">Кому отправить</label>
+      <select id="chatMode" name="mode" aria-label="Режим чата">
+        <option value="ai" <%= preferredMode === 'ai' ? 'selected' : '' %>>AI-консультант</option>
+        <option value="trainer" <%= preferredMode === 'trainer' ? 'selected' : '' %>>AI-тренер</option>
+        <option value="human" <%= preferredMode === 'human' ? 'selected' : '' %>>Администратор</option>
+      </select>
+      <label for="chatInput">Ваш вопрос</label>
+      <textarea id="chatInput" name="content" rows="3" placeholder="Напишите свой вопрос" required></textarea>
+      <button id="chatSubmit" type="submit">Отправить</button>
+    </form>
+    <p id="chatResult" class="muted" aria-live="polite"></p>
+  </section>
+</section>
 <script>
   const chatBox = document.getElementById('chatBox');
   const chatInput = document.getElementById('chatInput');
-  if (chatBox) {
-    const messages = Array.from(chatBox.querySelectorAll('.msg'));
-    const lastClient = [...messages].reverse().find((node) => node.classList.contains('client'));
-    const lastReply = [...messages].reverse().find((node) => node.classList.contains('ai') || node.classList.contains('admin'));
-    const focusTarget = lastReply || lastClient || chatBox.querySelector('.msg.latest');
-    if (focusTarget) {
-      focusTarget.scrollIntoView({ block: 'nearest' });
-    }
-    chatBox.scrollTop = chatBox.scrollHeight;
-  }
-  chatInput?.focus();
+  if (chatBox) chatBox.scrollTop = chatBox.scrollHeight;
+  document.querySelectorAll('.suggestion').forEach((button) => {
+    button.addEventListener('click', () => {
+      chatInput.value = button.dataset.question || '';
+      chatInput.focus();
+    });
+  });
 
   document.getElementById('chatForm').addEventListener('submit', async (event) => {
     event.preventDefault();
     const payload = Object.fromEntries(new FormData(event.target).entries());
     payload.conversation_id = '<%= conversation.id %>';
     const submitButton = document.getElementById('chatSubmit');
-    if (submitButton) {
-      submitButton.disabled = true;
-      submitButton.textContent = 'Отправка...';
-    }
+    submitButton.disabled = true;
+    submitButton.textContent = 'Отправка…';
     try {
       const response = await csrfFetch('/api/client/chat/message', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
       const result = await response.json();
       document.getElementById('chatResult').textContent = result.ok ? 'Сообщение отправлено.' : result.error;
       if (result.ok) location.reload();
-    } finally {
-      if (submitButton) {
-        submitButton.disabled = false;
-        submitButton.textContent = 'Отправить';
-      }
-    }
+    } catch { document.getElementById('chatResult').textContent = 'Не удалось отправить сообщение. Проверьте соединение и попробуйте снова.'; }
+    finally { submitButton.disabled = false; submitButton.textContent = 'Отправить'; }
   });
 </script>
 <%- include('partials/footer') %>

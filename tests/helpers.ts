@@ -29,9 +29,9 @@ export function setupTestDb(): { db: Db; users: SeededUsers } {
     VALUES(?, ?, ?, ?, ?, ?, 'active', 1, datetime('now'))
   `);
 
-  insertUser.run(adminId, "Admin", "admin@fitclub.local", "+7", hashPassword("11111"), "admin");
-  insertUser.run(clientAId, "Client A", "a@fitclub.local", "+7", hashPassword("11111"), "client");
-  insertUser.run(clientBId, "Client B", "b@fitclub.local", "+7", hashPassword("11111"), "client");
+  insertUser.run(adminId, "Admin", "admin@fitclub.test", "+7", hashPassword("test-fixture-passphrase"), "admin");
+  insertUser.run(clientAId, "Client A", "a@fitclub.local", "+7", hashPassword("test-fixture-passphrase"), "client");
+  insertUser.run(clientBId, "Client B", "b@fitclub.local", "+7", hashPassword("test-fixture-passphrase"), "client");
 
   db.prepare(`INSERT INTO client_profiles(user_id, preferred_days, preferred_time, goal, format, interests, consent_pd) VALUES(?, '', '', '', '', '', 1)`).run(clientAId);
   db.prepare(`INSERT INTO client_profiles(user_id, preferred_days, preferred_time, goal, format, interests, consent_pd) VALUES(?, '', '', '', '', '', 1)`).run(clientBId);

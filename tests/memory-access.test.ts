@@ -4,7 +4,7 @@ import { createApp } from "../src/app.js";
 import { extractCsrfToken, setupTestDb } from "./helpers.js";
 
 async function login(agent: any, email: string) {
-  await agent.post("/auth/login").type("form").send({ email, password: "11111" });
+  await agent.post("/auth/login").type("form").send({ email, password: "test-fixture-passphrase" });
 }
 
 describe("memory and access isolation", () => {
@@ -60,7 +60,7 @@ describe("memory and access isolation", () => {
     const app = createApp(db);
 
     const agent = request.agent(app);
-    await login(agent, "admin@fitclub.local");
+    await login(agent, "admin@fitclub.test");
     const response = await agent.get("/admin");
     expect(response.status).toBe(200);
   });

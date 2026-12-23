@@ -1,28 +1,37 @@
 <%- include('partials/header', { title: 'Расписание', user }) %>
 <h1>Расписание</h1>
-<nav class="tabs">
+<nav class="tabs" aria-label="Навигация">
   <a href="/">Главная</a>
   <a href="/offers">Тарифы</a>
   <a href="/trainers">Тренеры</a>
-  <a href="/schedule">Расписание</a>
-  <a href="<%= user?.role === 'client' ? '/client/chat?mode=human' : '/register?intent=booking' %>">Готов записаться</a>
+  <a href="/schedule" aria-current="page">Расписание</a>
+  <% if (user?.role === 'client') { %><a href="/client/bookings">Мои записи</a><% } else { %><a href="/register?intent=booking">Готов записаться</a><% } %>
 </nav>
-<div class="table-wrap">
-  <table>
-    <thead><tr><th>Событие</th><th>Тип</th><th>Тренер</th><th>Начало</th><th>Окончание</th><th>Мест</th></tr></thead>
-    <tbody>
-    <% schedule.forEach((s) => { %>
-      <tr>
-        <td><%= s.title %></td>
-        <td><%= s.type %></td>
-        <td><%= s.trainer_name || '—' %></td>
-        <td><%= formatDateTime(s.starts_at) %></td>
-        <td><%= formatDateTime(s.ends_at) %></td>
-        <td><%= s.capacity %></td>
-      </tr>
-    <% }) %>
-    </tbody>
-  </table>
+<p class="muted">Время указано для клуба: <strong><%= clubTimezone %></strong>. Вместимость показывает число записанных участников.</p>
+<% if (demoSnapshotIso) { %><p class="snapshot-note">Учебный снимок на <strong><%= formatDateTime(demoSnapshotIso) %></strong>; все участники и записи синтетические.</p><% } %>
+<% if (schedule.length) { %>
+<div class="schedule-list">
+  <% schedule.forEach((s) => { const free = Math.max(0, s.capacity - s.booked_count); const canceled = s.status === 'canceled'; const full = !canceled && free === 0; %>
+  <article class="card schedule-card <%= canceled ? 'schedule-canceled' : '' %>">
+    <div class="schedule-main">
+      <div>
+        <div class="badge-row"><span class="badge"><%= s.type %></span><% if (canceled) { %><span class="status-pill status-danger">Отменено</span><% } else if (full) { %><span class="status-pill status-muted">Мест нет</span><% } else { %><span class="status-pill status-positive">Есть места</span><% } %></div>
+        <h2><%= s.title %></h2>
+        <p class="muted"><%= s.trainer_name || 'Тренер не указан' %><%= s.trainer_specialization ? ` · ${s.trainer_specialization}` : '' %></p>
+      </div>
+      <div class="schedule-time"><strong><%= formatDateTime(s.starts_at) %></strong><span><%= s.duration_min %> минут</span></div>
+    </div>
+    <dl class="schedule-details">
+      <div><dt>Пространство</dt><dd><%= s.resource_name || 'Не указано' %></dd></div>
+      <div><dt>Записано</dt><dd><%= s.booked_count %> из <%= s.capacity %></dd></div>
+      <div><dt>Свободно</dt><dd><%= canceled ? 0 : free %></dd></div>
+      <div><dt>Статус</dt><dd><%= canceled ? 'Событие отменено' : full ? 'Группа заполнена' : 'Можно записаться' %></dd></div>
+    </dl>
+    <% if (user?.role === 'client') { %><a class="text-link" href="/client/bookings">Управление записью →</a><% } %>
+  </article>
+  <% }) %>
 </div>
-<p class="muted"><%= user?.role === 'client' ? 'Для записи откройте консультацию с администратором в вашем чате.' : 'Для записи и персональных рекомендаций зарегистрируйтесь в кабинете.' %></p>
+<% } else { %>
+  <section class="card empty-state"><h2>Пока нет ближайших занятий</h2><p>Расписание появится здесь, когда клуб добавит новые события.</p></section>
+<% } %>
 <%- include('partials/footer') %>

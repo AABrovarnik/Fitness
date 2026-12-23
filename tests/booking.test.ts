@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import { createApp } from "../src/app.js";
 import { extractCsrfToken, setupTestDb } from "./helpers.js";
 
-async function login(agent: any, email: string, password = "11111") {
+async function login(agent: any, email: string, password = "test-fixture-passphrase") {
   return agent.post("/auth/login").type("form").send({ email, password });
 }
 
@@ -54,7 +54,7 @@ describe("booking rules", () => {
     expect(before.visit_used).toBe(0);
 
     const admin = request.agent(app);
-    await login(admin, "admin@fitclub.local");
+    await login(admin, "admin@fitclub.test");
     const adminCsrf = extractCsrfToken(await admin.get("/admin"));
     const complete = await admin.post(`/api/admin/bookings/${booked!.id}/status`).set("X-CSRF-Token", adminCsrf).send({ status: "completed" });
     expect(complete.status).toBe(200);
@@ -77,7 +77,7 @@ describe("booking rules", () => {
     expect(booked?.id).toBeTruthy();
 
     const admin = request.agent(app);
-    await login(admin, "admin@fitclub.local");
+    await login(admin, "admin@fitclub.test");
     const adminCsrf = extractCsrfToken(await admin.get("/admin"));
     const markNoShow = await admin.post(`/api/admin/bookings/${booked!.id}/status`).set("X-CSRF-Token", adminCsrf).send({ status: "no_show" });
     expect(markNoShow.status).toBe(200);
@@ -91,7 +91,7 @@ describe("booking rules", () => {
     const app = createApp(db);
     const admin = request.agent(app);
 
-    await login(admin, "admin@fitclub.local");
+    await login(admin, "admin@fitclub.test");
     const csrf = extractCsrfToken(await admin.get("/admin"));
 
     const event = db.prepare(`SELECT starts_at, ends_at, trainer_id FROM schedule_events WHERE id='event-1'`).get() as {

@@ -8,7 +8,11 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/src/server.js",
     "seed": "tsx src/db/seed.ts",
-    "test": "vitest run"
+    "seed:synthetic-003": "tsx scripts/seed-synthetic-003.ts",
+    "verify:synthetic-003": "tsx scripts/verify-synthetic-003.ts",
+    "seed:synthetic-004": "tsx scripts/seed-synthetic-004.ts",
+    "verify:synthetic-004": "tsx scripts/verify-synthetic-004.ts",
+    "test": "vitest run tests --exclude=dist/**"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -17,7 +21,7 @@
     "express": "^4.21.2",
     "express-session": "^1.18.2",
     "nanoid": "^5.1.6",
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
@@ -29,6 +33,6 @@
     "supertest": "^7.1.4",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3",
-    "vitest": "^3.2.4"
+    "vitest": "^5.1.2"
   }
 }

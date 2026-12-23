@@ -1,90 +1,78 @@
 <%- include('partials/header', { title: 'Записи', user }) %>
-<h1>Запись на занятия</h1>
-<nav class="tabs">
-  <a href="/client">Обзор</a><a href="/client/profile">Профиль</a><a href="/client/bookings">Записи</a><a href="/client/history">История</a><a href="/client/memory">Память AI</a><a href="/client/chat">Чат</a>
+<h1>Записи и расписание</h1>
+<nav class="tabs" aria-label="Разделы кабинета">
+  <a href="/client">Обзор</a><a href="/client/profile">Профиль</a><a href="/client/bookings" aria-current="page">Записи и расписание</a><a href="/client/history">История</a><a href="/client/memory">Память AI</a><a href="/client/chat">Чат</a>
 </nav>
-<section class="grid-2">
-  <article>
-    <h2>Доступные события</h2>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Название</th><th>Старт</th><th>Вместимость</th><th></th></tr></thead>
-        <tbody>
-        <% events.forEach((event) => { %>
-          <tr>
-            <td><%= event.title %></td>
-            <td><%= formatDateTime(event.starts_at) %></td>
-            <td><%= event.capacity %></td>
-            <td><button onclick="book('<%= event.id %>', this)">Записаться</button></td>
-          </tr>
-        <% }) %>
-        </tbody>
-      </table>
+<p class="muted">Время клуба: <strong><%= clubTimezone %></strong>. Запись сохраняется один раз, даже если запрос отправлен повторно.</p>
+<section class="card">
+  <div class="card-heading"><h2>Ближайшие занятия</h2><a href="/schedule">Общее расписание</a></div>
+  <% if (events.length) { %>
+    <div class="schedule-list">
+      <% events.forEach((event) => {
+        const free = Math.max(0, event.capacity - event.booked_count);
+        const canceled = event.status === 'canceled';
+        const full = !canceled && free === 0;
+        const alreadyBooked = Boolean(event.is_booked);
+        const unavailable = canceled || full || alreadyBooked || event.booking_enabled !== 1;
+        const label = canceled ? 'Отменено' : alreadyBooked ? 'Вы записаны' : full ? 'Мест нет' : event.booking_enabled !== 1 ? 'Запись закрыта' : 'Можно записаться';
+      %>
+      <article class="schedule-card compact <%= canceled ? 'schedule-canceled' : '' %>">
+        <div class="schedule-main">
+          <div>
+            <div class="badge-row"><span class="badge"><%= event.type %></span><span class="status-pill <%= alreadyBooked || (!canceled && !full && event.booking_enabled === 1) ? 'status-positive' : canceled ? 'status-danger' : 'status-muted' %>"><%= label %></span></div>
+            <h3><%= event.title %></h3>
+            <p class="muted"><%= event.trainer_name || 'Тренер не указан' %><%= event.trainer_specialization ? ` · ${event.trainer_specialization}` : '' %></p>
+          </div>
+          <div class="schedule-time"><strong><%= formatDateTime(event.starts_at) %></strong><span><%= event.duration_min %> минут</span></div>
+        </div>
+        <dl class="schedule-details">
+          <div><dt>Пространство</dt><dd><%= event.resource_name || 'Не указано' %></dd></div>
+          <div><dt>Участники</dt><dd><%= event.booked_count %> из <%= event.capacity %></dd></div>
+          <div><dt>Свободно</dt><dd><%= canceled ? 0 : free %></dd></div>
+        </dl>
+        <% if (!unavailable) { %><button type="button" onclick="book('<%= event.id %>', this)">Записаться</button><% } else if (alreadyBooked) { %><a class="text-link" href="#my-bookings">Посмотреть мою запись ↓</a><% } %>
+      </article>
+      <% }) %>
     </div>
-  </article>
-  <article>
-    <h2>Мои записи</h2>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Занятие</th><th>Начало</th><th>Статус</th><th></th></tr></thead>
-        <tbody>
-        <% mine.forEach((booking) => { %>
-          <tr>
-            <td><%= booking.title %></td>
-            <td><%= formatDateTime(booking.starts_at) %></td>
-            <td><%= booking.status %></td>
-            <td>
-              <% if (booking.status === 'booked') { %>
-                <button onclick="cancelBooking('<%= booking.id %>', this)">Отменить</button>
-              <% } %>
-            </td>
-          </tr>
-        <% }) %>
-        </tbody>
-      </table>
-    </div>
-  </article>
+  <% } else { %><div class="empty-state"><h3>Новых занятий пока нет</h3><p>Проверьте расписание позже или напишите администратору.</p><a class="text-link" href="/client/chat?mode=human">Связаться с администратором →</a></div><% } %>
+</section>
+<section class="card" id="my-bookings">
+  <h2>Мои записи</h2>
+  <% if (mine.length) { %>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Занятие</th><th>Начало</th><th>Пространство</th><th>Статус</th><th></th></tr></thead>
+      <tbody><% mine.forEach((booking) => { %>
+        <tr>
+          <td><%= booking.title %></td><td><%= formatDateTime(booking.starts_at) %></td><td><%= booking.resource_name || '—' %></td>
+          <td><%= booking.status === 'booked' ? 'Подтверждена' : booking.status === 'canceled_by_client' ? 'Отменена вами' : booking.status === 'canceled_by_admin' ? 'Отменена клубом' : booking.status === 'completed' ? 'Посещение завершено' : booking.status === 'no_show' ? 'Неявка' : booking.status %></td>
+          <td><% if (booking.status === 'booked') { %><button class="secondary" type="button" onclick="cancelBooking('<%= booking.id %>', this)">Отменить</button><% } %></td>
+        </tr>
+      <% }) %></tbody>
+    </table></div>
+  <% } else { %><div class="empty-state"><p>Пока нет записей. Выберите занятие выше, чтобы запланировать визит.</p></div><% } %>
 </section>
 <p id="bookingResult" class="muted" aria-live="polite"></p>
 <script>
   async function book(eventId, button) {
-    if (button) {
-      button.disabled = true;
-      button.textContent = '...';
-    }
+    if (button) { button.disabled = true; button.textContent = 'Сохраняю…'; }
     try {
-      const response = await csrfFetch('/api/client/bookings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ event_id: eventId })
-      });
+      const response = await csrfFetch('/api/client/bookings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_id: eventId }) });
       const payload = await response.json();
-      document.getElementById('bookingResult').textContent = payload.ok ? 'Запись создана.' : payload.error;
+      document.getElementById('bookingResult').textContent = payload.ok ? (payload.alreadyBooked ? 'Вы уже записаны на это занятие.' : 'Запись подтверждена.') : payload.error;
       if (payload.ok) location.reload();
-    } finally {
-      if (button) {
-        button.disabled = false;
-        button.textContent = 'Записаться';
-      }
-    }
+    } catch { document.getElementById('bookingResult').textContent = 'Не удалось сохранить запись. Проверьте соединение и попробуйте снова.'; }
+    finally { if (button) { button.disabled = false; button.textContent = 'Записаться'; } }
   }
 
   async function cancelBooking(id, button) {
-    if (button) {
-      button.disabled = true;
-      button.textContent = '...';
-    }
+    if (button) { button.disabled = true; button.textContent = 'Отменяю…'; }
     try {
       const response = await csrfFetch(`/api/client/bookings/${id}/cancel`, { method: 'POST' });
       const payload = await response.json();
       document.getElementById('bookingResult').textContent = payload.ok ? 'Запись отменена.' : payload.error;
       if (payload.ok) location.reload();
-    } finally {
-      if (button) {
-        button.disabled = false;
-        button.textContent = 'Отменить';
-      }
-    }
+    } catch { document.getElementById('bookingResult').textContent = 'Не удалось отменить запись. Проверьте соединение и попробуйте снова.'; }
+    finally { if (button) { button.disabled = false; button.textContent = 'Отменить'; } }
   }
 </script>
 <%- include('partials/footer') %>

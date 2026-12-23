@@ -160,7 +160,6 @@ async function requestOpenAi(systemPrompt: string, userPrompt: string): Promise<
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt }
       ],
-      temperature: 0.4,
       max_output_tokens: 350
     })
   });
@@ -173,14 +172,94 @@ async function requestOpenAi(systemPrompt: string, userPrompt: string): Promise<
   return getOutputText(payload);
 }
 
-export async function getAiReply(db: Db, req: AiReplyRequest): Promise<{ text: string; fallback: boolean; source: "faq" | "safety" | "llm" | "mock" }> {
+export type AiConnectionCheck = {
+  ok: boolean;
+  code: string;
+  model: string;
+  message: string;
+  status?: number;
+};
+
+export async function checkAiConnection(): Promise<AiConnectionCheck> {
+  const apiKey = getAiApiKey();
+  const model = getAiModel();
+  if (!apiKey) {
+    return {
+      ok: false,
+      code: "missing_key",
+      model,
+      message: "AI_API_KEY не задан. Сохраните ключ в настройках и повторите проверку."
+    };
+  }
+
+  try {
+    const response = await fetch("https://api.openai.com/v1/responses", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`
+      },
+      body: JSON.stringify({
+        model,
+        input: [{ role: "user", content: "Проверка соединения. Ответь одним словом: OK." }],
+        max_output_tokens: 16
+      }),
+      signal: AbortSignal.timeout(15000)
+    });
+
+    if (!response.ok) {
+      const details: Record<number, string> = {
+        401: "API отклонил ключ.",
+        403: "У ключа нет доступа к модели или API.",
+        404: "Модель не найдена или недоступна для этого API-ключа.",
+        429: "Достигнут лимит запросов или оплаты API."
+      };
+      let providerMessage = "";
+      try {
+        const payload = await response.json() as { error?: { code?: unknown; param?: unknown; message?: unknown } };
+        const error = payload?.error;
+        const parts = [error?.code, error?.param, error?.message]
+          .filter((part): part is string => typeof part === "string" && part.length > 0);
+        providerMessage = parts.join(" · ").replaceAll(apiKey, "[скрыт]").replace(/\s+/g, " ").slice(0, 400);
+      } catch {
+        // Keep the generic status message if the provider did not return JSON.
+      }
+      return {
+        ok: false,
+        code: "api_error",
+        model,
+        status: response.status,
+        message: `${details[response.status] ?? "API вернул ошибку."}${providerMessage ? ` ${providerMessage}` : ""} HTTP ${response.status}.`
+      };
+    }
+
+    return {
+      ok: true,
+      code: "connected",
+      model,
+      status: response.status,
+      message: "Подключение к модели установлено."
+    };
+  } catch (error) {
+    const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+    return {
+      ok: false,
+      code: timedOut ? "timeout" : "network_error",
+      model,
+      message: timedOut ? "Истекло время ожидания ответа API." : "Не удалось связаться с OpenAI API."
+    };
+  }
+}
+
+export async function getAiReply(db: Db, req: AiReplyRequest): Promise<{ text: string; fallback: boolean; source: "faq" | "safety" | "llm" | "mock"; contextCategories: string[] }> {
   if (req.mode === "trainer") {
     const risky = /(боль|травм|головокруж|одышк|беремен|хронич|симптом)/i.test(req.input);
     if (risky) {
       return {
         text: "Я не могу давать рекомендации при симптомах или травме. Остановите упражнение и обратитесь к тренеру или врачу. При острых симптомах обратитесь за неотложной помощью.",
         fallback: false,
-        source: "safety"
+        source: "safety",
+        contextCategories: ["Правила безопасности", "Текущий вопрос"]
       };
     }
   }
@@ -205,14 +284,16 @@ export async function getAiReply(db: Db, req: AiReplyRequest): Promise<{ text: s
       return {
         text: `${faq.answer}${faq.nextStep ? ` ${faq.nextStep}` : ""}${contextHint ? ` ${contextHint}.` : ""}${memoryHint ? ` Учитываю ваши предпочтения: ${memoryHint}.` : ""}`,
         fallback: false,
-        source: "faq"
+        source: "faq",
+        contextCategories: ["FAQ клуба", "Текущий вопрос", ...(contextHint ? ["История диалога"] : []), ...(memoryHint ? ["Память клиента"] : [])]
       };
     }
 
     return {
       text: `${safeFallback(req.mode, req.input, memoryHint)}${contextHint ? ` ${contextHint}.` : ""} Это ответ в режиме FAQ-only.`,
       fallback: true,
-      source: "mock"
+      source: "mock",
+      contextCategories: ["Безопасный ответ FAQ-only", "Текущий вопрос", ...(contextHint ? ["История диалога"] : []), ...(memoryHint ? ["Память клиента"] : [])]
     };
   }
 
@@ -229,20 +310,27 @@ export async function getAiReply(db: Db, req: AiReplyRequest): Promise<{ text: s
 
   const llmText = await requestOpenAi(systemPrompt, userPrompt).catch(() => null);
   if (llmText) {
-    return { text: llmText, fallback: false, source: "llm" };
+    return {
+      text: llmText,
+      fallback: false,
+      source: "llm",
+      contextCategories: ["Правила AI-консультанта", "Текущий вопрос", ...(context ? ["История диалога"] : []), ...(memoryHint ? ["Память клиента"] : [])]
+    };
   }
 
   if (faq) {
     return {
       text: `${faq.answer}${faq.nextStep ? ` ${faq.nextStep}` : ""}${contextHint ? ` ${contextHint}.` : ""}${memoryHint ? ` Учитываю ваши предпочтения: ${memoryHint}.` : ""} (LLM временно недоступен, включен fallback.)`,
       fallback: true,
-      source: "faq"
+      source: "faq",
+      contextCategories: ["FAQ клуба", "Текущий вопрос", ...(contextHint ? ["История диалога"] : []), ...(memoryHint ? ["Память клиента"] : [])]
     };
   }
 
   return {
     text: `${safeFallback(req.mode, req.input, memoryHint)}${contextHint ? ` ${contextHint}.` : ""} LLM временно недоступен, сработал безопасный fallback.`,
     fallback: true,
-    source: "mock"
+    source: "mock",
+    contextCategories: ["Безопасный ответ fallback", "Текущий вопрос", ...(contextHint ? ["История диалога"] : []), ...(memoryHint ? ["Память клиента"] : [])]
   };
 }

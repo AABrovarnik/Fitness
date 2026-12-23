@@ -110,6 +110,20 @@ export function initSchema(db: Db): void {
       comment TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS equipment_usage (
+      id TEXT PRIMARY KEY,
+      visit_id TEXT NOT NULL REFERENCES visits(id) ON DELETE CASCADE,
+      equipment_id TEXT NOT NULL REFERENCES equipment(id),
+      trainer_id TEXT REFERENCES trainers(id),
+      used_at TEXT NOT NULL,
+      duration_min INTEGER NOT NULL CHECK(duration_min BETWEEN 5 AND 180),
+      load_value REAL CHECK(load_value IS NULL OR load_value >= 0),
+      load_unit TEXT,
+      note TEXT NOT NULL,
+      UNIQUE(visit_id, equipment_id, used_at)
+    );
+    CREATE INDEX IF NOT EXISTS idx_equipment_usage_visit_id ON equipment_usage(visit_id);
+
     CREATE TABLE IF NOT EXISTS training_logs (
       id TEXT PRIMARY KEY,
       client_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -137,7 +151,8 @@ export function initSchema(db: Db): void {
       author_role TEXT NOT NULL,
       author_id TEXT,
       content TEXT NOT NULL,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      context_categories TEXT NOT NULL DEFAULT '[]'
     );
 
     CREATE TABLE IF NOT EXISTS user_memory (
@@ -185,15 +200,29 @@ export function initSchema(db: Db): void {
       email TEXT NOT NULL,
       description TEXT NOT NULL,
       booking_cancel_hours INTEGER NOT NULL DEFAULT 2,
-      ai_welcome_text TEXT NOT NULL
+      ai_welcome_text TEXT NOT NULL,
+      ai_mode TEXT NOT NULL DEFAULT 'faq_only'
     );
   `);
 }
 
 export function nowIso(): string {
+  const demoNow = process.env.FITNESS_DEMO_NOW;
+  if (demoNow) {
+    const parsed = new Date(demoNow);
+    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+  }
   return new Date().toISOString();
 }
 
 export function runMigrations(db: Db): void {
   initSchema(db);
+  const settingsColumns = db.prepare(`PRAGMA table_info(club_settings)`).all() as { name: string }[];
+  if (!settingsColumns.some((column) => column.name === "ai_mode")) {
+    db.exec(`ALTER TABLE club_settings ADD COLUMN ai_mode TEXT NOT NULL DEFAULT 'faq_only'`);
+  }
+  const messageColumns = db.prepare(`PRAGMA table_info(messages)`).all() as { name: string }[];
+  if (!messageColumns.some((column) => column.name === "context_categories")) {
+    db.exec(`ALTER TABLE messages ADD COLUMN context_categories TEXT NOT NULL DEFAULT '[]'`);
+  }
 }

@@ -1,33 +1,54 @@
 <%- include('partials/header', { title: 'Кабинет', user }) %>
 <h1>Личный кабинет</h1>
-<nav class="tabs">
-  <a href="/client">Обзор</a>
+<nav class="tabs" aria-label="Разделы кабинета">
+  <a href="/client" aria-current="page">Обзор</a>
   <a href="/client/profile">Профиль</a>
-  <a href="/client/bookings">Записи</a>
+  <a href="/client/bookings">Записи и расписание</a>
   <a href="/client/history">История</a>
   <a href="/client/memory">Память AI</a>
   <a href="/client/chat">Чат</a>
 </nav>
-<section class="grid-2">
-  <article class="card">
-    <h2>Текущий абонемент</h2>
+<% if (demoSnapshotIso) { %>
+  <p class="snapshot-note">Учебный снимок на <strong><%= formatDateTime(demoSnapshotIso) %></strong> · время клуба: <%= clubTimezone %>. Все записи синтетические.</p>
+<% } %>
+<section class="dashboard-grid">
+  <article class="card dashboard-card">
+    <div class="card-heading"><h2>Абонемент</h2><a href="/offers">Тарифы</a></div>
     <% if (membership) { %>
-      <p><strong><%= membership.type_name %></strong></p>
-      <p>Статус: <%= membership.status %></p>
-      <p>Действует до: <%= new Date(membership.ends_at).toLocaleDateString('ru-RU') %></p>
-      <p>Остаток: <%= membership.visit_limit ? (membership.visit_limit - membership.visit_used) : 'Безлимит' %></p>
+      <% const active = membership.status === 'active' && new Date(membership.ends_at).getTime() > new Date(snapshotNowIso).getTime(); %>
+      <% const unlimited = membership.visit_limit == null; %>
+      <% const remainder = unlimited ? null : Math.max(0, membership.visit_limit - membership.visit_used); %>
+      <p class="lead"><%= membership.type_name %></p>
+      <span class="status-pill <%= active ? 'status-positive' : 'status-muted' %>"><%= active ? 'Действует' : membership.status === 'expired' ? 'Истёк' : membership.status === 'frozen' ? 'Заморожен' : membership.status === 'pending' ? 'Ожидает активации' : 'Не активен' %></span>
+      <dl class="detail-list">
+        <div><dt>Срок</dt><dd><%= formatDateTime(membership.starts_at) %> — <%= formatDateTime(membership.ends_at) %></dd></div>
+        <div><dt>Использовано</dt><dd><%= membership.visit_used %><%= unlimited ? '' : ` из ${membership.visit_limit}` %></dd></div>
+        <div><dt>Остаток</dt><dd><%= unlimited ? 'Без ограничений' : remainder %></dd></div>
+        <div><dt>Можно записаться</dt><dd><%= active ? (unlimited ? 'Да · без лимита' : remainder) : 0 %></dd></div>
+      </dl>
+      <% if (!active && remainder > 0) { %><p class="muted">Неиспользованные занятия сохранены в истории баланса, но по истёкшему абонементу запись недоступна.</p><% } %>
     <% } else { %>
-      <p>Нет назначенного абонемента.</p>
+      <p class="lead">Абонемент не назначен</p>
+      <p class="muted">Чтобы записываться на занятия, выберите тариф или свяжитесь с клубом.</p>
+      <a class="btn" href="/offers">Посмотреть тарифы</a>
     <% } %>
   </article>
-  <article class="card">
-    <h2>Ближайшая запись</h2>
+  <article class="card dashboard-card">
+    <div class="card-heading"><h2>Следующий шаг</h2><a href="/client/bookings">Открыть расписание</a></div>
     <% if (nextBooking) { %>
-      <p><strong><%= nextBooking.title %></strong></p>
-      <p><%= formatDateTime(nextBooking.starts_at) %></p>
+      <p class="lead"><%= nextBooking.title %></p>
+      <p><strong><%= formatDateTime(nextBooking.starts_at) %></strong></p>
+      <p class="muted"><%= nextBooking.resource_name || 'Место уточняется' %></p>
+      <a class="btn secondary" href="/client/bookings">Открыть запись и расписание</a>
     <% } else { %>
-      <p>Нет ближайших записей.</p>
+      <p class="lead">Запланируйте первое занятие</p>
+      <p class="muted">Посмотрите свободные места, тренера и зал в расписании.</p>
+      <a class="btn" href="/client/bookings">Выбрать занятие</a>
     <% } %>
+    <hr class="soft-divider" />
+    <h3>Нужна помощь?</h3>
+    <p class="muted">Задайте вопрос клубу или откройте AI-консультанта.</p>
+    <a class="text-link" href="/client/chat">Перейти в чат →</a>
   </article>
 </section>
 <%- include('partials/footer') %>

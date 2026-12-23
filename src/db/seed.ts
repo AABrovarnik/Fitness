@@ -1,39 +1,29 @@
-import bcrypt from "bcryptjs";
+import fs from "node:fs";
+import path from "node:path";
 import { nanoid } from "nanoid";
 import { openDb, runMigrations, nowIso } from "./db.js";
+import { hashPassword } from "../services/auth.js";
 
-const db = openDb();
+const databasePath = process.env.DB_PATH;
+if (!databasePath) throw new Error("Set DB_PATH to a new, empty local SQLite file before seeding.");
+if (fs.existsSync(path.resolve(databasePath))) {
+  throw new Error("Refusing to seed an existing database. Choose a new DB_PATH.");
+}
+const password = process.env.FITNESS_DEMO_PASSWORD ?? "";
+if (password.length < 14) throw new Error("Set FITNESS_DEMO_PASSWORD to a unique password of at least 14 characters.");
+
+const db = openDb(databasePath);
 runMigrations(db);
 
-const password = "11111";
-const hash = bcrypt.hashSync(password, 10);
+const hash = hashPassword(password);
 const ts = nowIso();
 
-db.exec(`
-  DELETE FROM audit_logs;
-  DELETE FROM messages;
-  DELETE FROM conversations;
-  DELETE FROM bookings;
-  DELETE FROM visits;
-  DELETE FROM training_logs;
-  DELETE FROM memberships;
-  DELETE FROM membership_types;
-  DELETE FROM schedule_events;
-  DELETE FROM trainers;
-  DELETE FROM equipment;
-  DELETE FROM user_memory;
-  DELETE FROM client_profiles;
-  DELETE FROM leads;
-  DELETE FROM users;
-  DELETE FROM club_settings;
-`);
-
 const users = [
-  { id: nanoid(), name: "Администратор", email: "admin@fitclub.local", role: "admin", phone: "+7-900-000-00-00" },
-  { id: nanoid(), name: "Иван Смирнов", email: "ivan.smirnov@fitclub.local", role: "client", phone: "+7-900-100-00-01" },
-  { id: nanoid(), name: "Мария Волкова", email: "maria.volkova@fitclub.local", role: "client", phone: "+7-900-100-00-02" },
-  { id: nanoid(), name: "Павел Орлов", email: "pavel.orlov@fitclub.local", role: "client", phone: "+7-900-100-00-03" },
-  { id: nanoid(), name: "Елена Соколова", email: "elena.sokolova@fitclub.local", role: "client", phone: "+7-900-100-00-04" }
+  { id: nanoid(), name: "Учебный администратор", email: "admin@fitclub.test", role: "admin", phone: null },
+  { id: nanoid(), name: "Учебный клиент A", email: "client-a@fitclub.test", role: "client", phone: null },
+  { id: nanoid(), name: "Учебный клиент B", email: "client-b@fitclub.test", role: "client", phone: null },
+  { id: nanoid(), name: "Учебный клиент C", email: "client-c@fitclub.test", role: "client", phone: null },
+  { id: nanoid(), name: "Учебный клиент D", email: "client-d@fitclub.test", role: "client", phone: null }
 ] as const;
 
 const insertUser = db.prepare(`
@@ -161,11 +151,11 @@ db.prepare(`INSERT INTO conversations(id, client_id, topic, status, mode, create
 db.prepare(`INSERT INTO messages(id, conversation_id, author_role, author_id, content, created_at) VALUES(?, ?, 'client', ?, ?, ?)`).run(nanoid(), conv, clients[0].id, "Сколько стоит стартовый тариф?", ts);
 db.prepare(`INSERT INTO messages(id, conversation_id, author_role, author_id, content, created_at) VALUES(?, ?, 'ai', NULL, ?, ?)`).run(nanoid(), conv, "Демо-тариф «Старт 30» — 3900 ₽. Это демонстрационная цена.", ts);
 
-for (const [i, leadName] of ["Андрей", "Светлана", "Игорь"].entries()) {
+for (const [i, leadName] of ["Учебная заявка A", "Учебная заявка B", "Учебная заявка C"].entries()) {
   db.prepare(`INSERT INTO leads(id, name, contact, interest, source, status, created_at) VALUES(?, ?, ?, ?, 'lead_magnet', ?, ?)`).run(
     nanoid(),
     leadName,
-    `+7-900-200-00-0${i + 1}`,
+    `demo-contact-${i + 1}@fitclub.test`,
     ["Пробное", "Консультация", "Челлендж"][i],
     ["new", "in_progress", "closed"][i],
     ts
@@ -174,7 +164,7 @@ for (const [i, leadName] of ["Андрей", "Светлана", "Игорь"].e
 
 db.prepare(`
   INSERT INTO club_settings(id, club_name, address, hours, phone, email, description, booking_cancel_hours, ai_welcome_text)
-  VALUES(1, 'FitClub Personal', 'Москва, Демо-улица, 1', '06:00–23:00', '+7-900-300-00-00', 'info@fitclub.local', 'Демо-прототип фитнес-клуба', 2, 'Здравствуйте! Я помогу по расписанию, тарифам и записи.')
+  VALUES(1, 'Учебный фитнес-клуб', 'Синтетическая учебная площадка', '06:00–23:00', '—', 'demo@fitclub.test', 'Закрытый локальный учебный пример.', 2, 'Здравствуйте! Я помогу по расписанию, тарифам и записи.')
 `).run();
 
-console.log("Seed complete. Demo password for all accounts: 11111");
+console.log(`Seed complete for a new synthetic database (${path.basename(path.resolve(databasePath))}). Keep FITNESS_DEMO_PASSWORD private.`);

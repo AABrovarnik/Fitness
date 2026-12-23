@@ -4,12 +4,13 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { nanoid } from "nanoid";
 import { z } from "zod";
-import { config, getAiModel, isAiKeyConfigured, setAiApiKey, setAiModel } from "./config.js";
+import { config, getAiModel, isAiKeyConfigured, persistAiApiKey, setAiModel } from "./config.js";
 import { openDb, runMigrations, nowIso, type Db } from "./db/db.js";
+import { getDemoSnapshotIso } from "./db/demo-clock.js";
 import { hashPassword, verifyPassword } from "./services/auth.js";
 import { requireRole } from "./middleware/auth.js";
 import { validateBooking, canCancelByClient, hasTrainerOrResourceConflict } from "./services/booking.js";
-import { getAiReply } from "./services/ai.js";
+import { checkAiConnection, getAiReply } from "./services/ai.js";
 import { writeAudit } from "./services/audit.js";
 
 export function createApp(dbArg?: Db) {
@@ -83,7 +84,8 @@ export function createApp(dbArg?: Db) {
         month: "2-digit",
         year: "numeric",
         hour: "2-digit",
-        minute: "2-digit"
+        minute: "2-digit",
+        timeZone: config.clubTimezone
       }).format(date);
     };
     next();
@@ -113,14 +115,20 @@ export function createApp(dbArg?: Db) {
   app.get("/schedule", (_req, res) => {
     const settings = db.prepare(`SELECT club_name FROM club_settings WHERE id = 1`).get() as { club_name: string } | undefined;
     const schedule = db.prepare(`
-      SELECT s.title, s.type, s.starts_at, s.ends_at, s.capacity, t.name as trainer_name
+      SELECT s.id, s.title, s.type, s.starts_at, s.ends_at, s.capacity, s.status,
+             s.resource_name, s.booking_enabled, t.name as trainer_name,
+             t.specialization AS trainer_specialization,
+             CAST((julianday(s.ends_at) - julianday(s.starts_at)) * 1440 AS INTEGER) AS duration_min,
+             COUNT(b.id) AS booked_count
       FROM schedule_events s
       LEFT JOIN trainers t ON t.id = s.trainer_id
-      WHERE s.status = 'active'
+      LEFT JOIN bookings b ON b.event_id = s.id AND b.status = 'booked'
+      WHERE s.starts_at >= ?
+      GROUP BY s.id
       ORDER BY s.starts_at
       LIMIT 60
-    `).all();
-    res.render("schedule", { settings, schedule });
+    `).all(nowIso());
+    res.render("schedule", { settings, schedule, demoSnapshotIso: getDemoSnapshotIso(), clubTimezone: config.clubTimezone });
   });
 
   app.get("/login", (_req, res) => res.render("login", { error: null }));
@@ -301,14 +309,21 @@ export function createApp(dbArg?: Db) {
   app.get("/client", requireRole("client"), (req, res) => {
     refreshMemberships();
     const userId = req.session.user!.id;
-    const membership = db.prepare(`SELECT m.*, mt.name as type_name FROM memberships m JOIN membership_types mt ON mt.id = m.type_id WHERE m.client_id = ? ORDER BY m.ends_at DESC LIMIT 1`).get(userId);
+    const membership = db.prepare(`
+      SELECT m.*, mt.name AS type_name
+      FROM memberships m JOIN membership_types mt ON mt.id = m.type_id
+      WHERE m.client_id = ?
+      ORDER BY CASE WHEN m.status='active' AND m.ends_at > ? THEN 0 ELSE 1 END,
+               m.ends_at DESC
+      LIMIT 1
+    `).get(userId, nowIso());
     const nextBooking = db.prepare(`
-      SELECT b.id, b.status, s.title, s.starts_at
+      SELECT b.id, b.status, s.title, s.starts_at, s.ends_at, s.resource_name
       FROM bookings b JOIN schedule_events s ON s.id = b.event_id
       WHERE b.client_id = ? AND b.status = 'booked' AND s.starts_at > ?
       ORDER BY s.starts_at LIMIT 1
     `).get(userId, nowIso());
-    res.render("client", { membership, nextBooking });
+    res.render("client", { membership, nextBooking, demoSnapshotIso: getDemoSnapshotIso(), snapshotNowIso: nowIso(), clubTimezone: config.clubTimezone });
   });
 
   app.get("/client/profile", requireRole("client"), (req, res) => {
@@ -338,26 +353,51 @@ export function createApp(dbArg?: Db) {
   });
 
   app.get("/client/bookings", requireRole("client"), (req, res) => {
-    const events = db.prepare(`SELECT * FROM schedule_events WHERE status='active' ORDER BY starts_at LIMIT 30`).all();
+    const events = db.prepare(`
+      SELECT s.*, t.name AS trainer_name, t.specialization AS trainer_specialization,
+             CAST((julianday(s.ends_at) - julianday(s.starts_at)) * 1440 AS INTEGER) AS duration_min,
+             COUNT(b.id) AS booked_count,
+             MAX(CASE WHEN mine.status='booked' THEN 1 ELSE 0 END) AS is_booked
+      FROM schedule_events s
+      LEFT JOIN trainers t ON t.id = s.trainer_id
+      LEFT JOIN bookings b ON b.event_id = s.id AND b.status = 'booked'
+      LEFT JOIN bookings mine ON mine.event_id = s.id AND mine.client_id = ?
+      WHERE s.starts_at >= ?
+      GROUP BY s.id
+      ORDER BY s.starts_at LIMIT 60
+    `).all(req.session.user!.id, nowIso());
     const mine = db.prepare(`
-      SELECT b.id, b.status, s.title, s.starts_at, s.ends_at
+      SELECT b.id, b.status, s.title, s.starts_at, s.ends_at, s.resource_name
       FROM bookings b JOIN schedule_events s ON s.id = b.event_id
       WHERE b.client_id = ? ORDER BY s.starts_at DESC
     `).all(req.session.user!.id);
-    res.render("client_bookings", { events, mine, now: nowIso() });
+    res.render("client_bookings", { events, mine, now: nowIso(), clubTimezone: config.clubTimezone });
   });
 
   app.post("/api/client/bookings", requireRole("client"), (req, res) => {
     const eventId = String(req.body.event_id ?? "");
     const clientId = req.session.user!.id;
+    const existing = db.prepare(`SELECT id, status FROM bookings WHERE client_id=? AND event_id=?`).get(clientId, eventId) as { id: string; status: string } | undefined;
+    if (existing?.status === "booked") {
+      res.json({ ok: true, alreadyBooked: true });
+      return;
+    }
+    if (existing && !["canceled_by_client", "canceled_by_admin"].includes(existing.status)) {
+      res.status(409).json({ error: "Эта запись уже завершена и недоступна для повторного бронирования." });
+      return;
+    }
     const check = validateBooking(db, clientId, eventId);
     if (!check.ok) {
       res.status(400).json({ error: check.reason });
       return;
     }
-    db.prepare(`INSERT INTO bookings(id, client_id, event_id, status, created_at) VALUES(?, ?, ?, 'booked', ?)`)
-      .run(nanoid(), clientId, eventId, nowIso());
-    res.json({ ok: true });
+    if (existing) {
+      db.prepare(`UPDATE bookings SET status='booked', created_at=?, canceled_at=NULL WHERE id=?`).run(nowIso(), existing.id);
+    } else {
+      db.prepare(`INSERT INTO bookings(id, client_id, event_id, status, created_at) VALUES(?, ?, ?, 'booked', ?)`)
+        .run(nanoid(), clientId, eventId, nowIso());
+    }
+    res.json({ ok: true, reactivated: Boolean(existing) });
   });
 
   app.post("/api/client/bookings/:id/cancel", requireRole("client"), (req, res) => {
@@ -386,7 +426,17 @@ export function createApp(dbArg?: Db) {
 
   app.get("/client/history", requireRole("client"), (req, res) => {
     const items = db.prepare(`SELECT * FROM training_logs WHERE client_id=? ORDER BY log_date DESC`).all(req.session.user!.id);
-    res.render("client_history", { items });
+    const equipmentUses = db.prepare(`
+      SELECT eu.used_at, eu.duration_min, eu.load_value, eu.load_unit, eu.note,
+             e.name AS equipment_name, e.zone, t.name AS trainer_name
+      FROM equipment_usage eu
+      JOIN visits v ON v.id = eu.visit_id
+      JOIN equipment e ON e.id = eu.equipment_id
+      LEFT JOIN trainers t ON t.id = eu.trainer_id
+      WHERE v.client_id = ?
+      ORDER BY eu.used_at DESC
+    `).all(req.session.user!.id);
+    res.render("client_history", { items, equipmentUses });
   });
 
   app.post("/api/client/history", requireRole("client"), (req, res) => {
@@ -522,7 +572,13 @@ export function createApp(dbArg?: Db) {
 
   app.get("/client/chat", requireRole("client"), (req, res) => {
     const userId = req.session.user!.id;
-    let conversation = db.prepare(`SELECT * FROM conversations WHERE client_id=? ORDER BY updated_at DESC LIMIT 1`).get(userId) as
+    const conversations = db.prepare(`SELECT id, topic, status, mode, updated_at FROM conversations WHERE client_id=? ORDER BY updated_at DESC LIMIT 30`).all(userId) as
+      { id: string; topic: string; status: string; mode: string; updated_at: string }[];
+    const requestedId = typeof req.query.conversation === "string" ? req.query.conversation : "";
+    let conversation = conversations.find((item) => item.id === requestedId) as
+      | { id: string; mode: string; topic: string; status: string }
+      | undefined;
+    conversation ??= db.prepare(`SELECT * FROM conversations WHERE client_id=? ORDER BY updated_at DESC LIMIT 1`).get(userId) as
       | { id: string; mode: string; topic: string; status: string }
       | undefined;
 
@@ -533,11 +589,30 @@ export function createApp(dbArg?: Db) {
       conversation = { id, mode: "ai", topic: "Общий вопрос", status: "in_progress" };
     }
 
-    const messages = db.prepare(`SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at`).all(conversation.id);
+    const messages = (db.prepare(`SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at, rowid`).all(conversation.id) as Record<string, unknown>[]).map((message) => {
+      let contextCategories: string[] = [];
+      try {
+        const parsed = JSON.parse(String(message.context_categories ?? "[]"));
+        if (Array.isArray(parsed)) contextCategories = parsed.filter((item): item is string => typeof item === "string");
+      } catch { /* Older or malformed rows have no context label. */ }
+      return { ...message, contextCategories };
+    });
     const preferredMode = ["ai", "trainer", "human"].includes(String(req.query.mode ?? ""))
       ? String(req.query.mode)
       : conversation.mode;
-    res.render("client_chat", { conversation, messages, preferredMode });
+    const aiMode = (db.prepare(`SELECT ai_mode FROM club_settings WHERE id=1`).get() as { ai_mode: string } | undefined)?.ai_mode ?? "faq_only";
+    const aiStatus = aiMode === "faq_only"
+      ? "FAQ и безопасные локальные ответы; внешняя модель выключена"
+      : isAiKeyConfigured() ? `LLM доступна · ${getAiModel()} · FAQ fallback` : "FAQ и безопасные ответы · ключ LLM не настроен";
+    res.render("client_chat", { conversation, conversations, messages, preferredMode, aiStatus });
+  });
+
+  app.post("/client/chat/new", requireRole("client"), (req, res) => {
+    const now = nowIso();
+    const id = nanoid();
+    db.prepare(`INSERT INTO conversations(id, client_id, topic, status, mode, created_at, updated_at) VALUES(?, ?, 'Новый диалог', 'in_progress', 'ai', ?, ?)`)
+      .run(id, req.session.user!.id, now, now);
+    res.redirect(`/client/chat?conversation=${encodeURIComponent(id)}`);
   });
 
   app.post("/api/client/chat/message", requireRole("client"), async (req, res) => {
@@ -575,7 +650,8 @@ export function createApp(dbArg?: Db) {
       });
       const sourceLabel = response.source === "llm" ? "[LLM]" : response.source === "faq" ? "[FAQ]" : "[SAFE]";
       aiReply = `${sourceLabel} ${response.text}`;
-      db.prepare(`INSERT INTO messages(id, conversation_id, author_role, author_id, content, created_at) VALUES(?, ?, 'ai', NULL, ?, ?)`).run(nanoid(), conv.id, aiReply, nowIso());
+      db.prepare(`INSERT INTO messages(id, conversation_id, author_role, author_id, content, created_at, context_categories) VALUES(?, ?, 'ai', NULL, ?, ?, ?)`)
+        .run(nanoid(), conv.id, aiReply, nowIso(), JSON.stringify(response.contextCategories));
     }
 
     db.prepare(`UPDATE conversations SET status=?, mode=?, updated_at=? WHERE id=?`).run(newStatus, parsed.data.mode, nowIso(), conv.id);
@@ -701,6 +777,11 @@ export function createApp(dbArg?: Db) {
     });
   });
 
+  app.post("/admin/settings/ai-check", requireRole("admin"), async (_req, res) => {
+    const result = await checkAiConnection();
+    res.status(result.ok ? 200 : result.code === "missing_key" ? 400 : 502).json(result);
+  });
+
   app.post("/admin/settings/ai-key", requireRole("admin"), (req, res) => {
     const aiKey = String(req.body.ai_api_key ?? "").trim();
     if (!aiKey) {
@@ -712,7 +793,12 @@ export function createApp(dbArg?: Db) {
       return;
     }
 
-    setAiApiKey(aiKey);
+    try {
+      persistAiApiKey(aiKey);
+    } catch {
+      res.status(500).send("Не удалось безопасно сохранить ключ в .env.");
+      return;
+    }
     writeAudit(db, {
       actorType: "admin",
       actorUserId: req.session.user!.id,
@@ -1100,6 +1186,26 @@ export function createApp(dbArg?: Db) {
       .run(nanoid(), conv.id, req.session.user!.id, content, nowIso());
     db.prepare(`UPDATE conversations SET status='in_progress', mode='human', updated_at=? WHERE id=?`).run(nowIso(), conv.id);
     res.json({ ok: true });
+  });
+
+  app.get("/api/admin/user-memory/:id", requireRole("admin"), (req, res) => {
+    const row = db.prepare(`SELECT id, user_id, category, fact, state, updated_at FROM user_memory WHERE id=?`).get(req.params.id) as
+      | { id: string; user_id: string; category: string }
+      | undefined;
+    if (!row) {
+      res.status(404).json({ error: "Запись не найдена." });
+      return;
+    }
+    writeAudit(db, {
+      actorType: "admin",
+      actorUserId: req.session.user!.id,
+      action: "view_memory",
+      entityType: "user_memory",
+      entityId: row.id,
+      targetUserId: row.user_id,
+      changeSummary: `category=${row.category}`
+    });
+    res.json({ memory: row });
   });
 
   app.post("/api/admin/user-memory/:id", requireRole("admin"), (req, res) => {

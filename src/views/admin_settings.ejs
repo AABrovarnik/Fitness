@@ -24,12 +24,18 @@
     <input type="password" name="ai_api_key" placeholder="Введите новый AI_API_KEY" autocomplete="new-password" required />
     <button type="submit">Сохранить ключ</button>
   </form>
+  <p class="muted">После сохранения ключ останется в локальном .env и загрузится при следующем запуске. Файл исключён из Git.</p>
 
   <form method="post" action="/admin/settings/ai-model" class="row wrap">
     <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-    <input name="ai_model" value="<%= aiModel %>" placeholder="Например: gpt-5.6-luna" required />
+    <input name="ai_model" value="<%= aiModel %>" placeholder="Например: gpt-6-luna" required />
     <button type="submit">Сохранить модель</button>
   </form>
+
+  <div class="row wrap">
+    <button id="aiConnectionCheck" type="button">Проверить подключение</button>
+    <p id="aiConnectionResult" class="muted" role="status" aria-live="polite"></p>
+  </div>
 
   <form method="post" action="/admin/settings/ai-mode" class="row wrap">
     <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
@@ -42,6 +48,32 @@
 
   <p class="muted">FAQ-only: ответы только из базы типовых ответов и правил. LLM + FAQ fallback: сначала запрос к OpenAI, при ошибке — безопасный fallback на FAQ.</p>
 </section>
+
+<script>
+  const aiConnectionButton = document.getElementById('aiConnectionCheck');
+  const aiConnectionResult = document.getElementById('aiConnectionResult');
+  aiConnectionButton?.addEventListener('click', async () => {
+    aiConnectionButton.disabled = true;
+    aiConnectionResult.className = 'muted';
+    aiConnectionResult.textContent = 'Проверяю подключение…';
+    try {
+      const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+      const response = await fetch('/admin/settings/ai-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+        body: '{}'
+      });
+      const result = await response.json();
+      aiConnectionResult.className = result.ok ? 'success' : 'error';
+      aiConnectionResult.textContent = `${result.message} Модель: ${result.model}.`;
+    } catch {
+      aiConnectionResult.className = 'error';
+      aiConnectionResult.textContent = 'Не удалось выполнить проверку подключения.';
+    } finally {
+      aiConnectionButton.disabled = false;
+    }
+  });
+</script>
 
 <section class="card stack">
   <h2>Контакты и время клуба</h2>
